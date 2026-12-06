@@ -2,24 +2,17 @@ package label
 
 import (
 	"context"
-	"database/sql"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/assignment"
-	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/permission"
-
-	"github.com/pkg/errors"
+	"github.com/target/goalert/txn"
 )
 
-// Store allows the lookup and management of Labels.
+// Store allows the lookup and management of Labels on the Delta backend.
 type Store struct {
-	db *sql.DB
+	delta *deltaLabels
 }
-
-// NewStore will Set a DB backend from a sql.DB. An error will be returned if statements fail to prepare.
-func NewStore(ctx context.Context, db *sql.DB) (*Store, error) { return &Store{db: db}, nil }
 
 func (l *Label) tgtEP() uuid.NullUUID {
 	if l.Target.TargetType() != assignment.TargetTypeEscalationPolicy {
@@ -55,7 +48,7 @@ func (l *Label) tgtRot() uuid.NullUUID {
 
 // SetTx will set a label for the service. It can be used to set the key-value pair for the label,
 // delete a label or update the value given the label's key.
-func (s *Store) SetTx(ctx context.Context, db gadb.DBTX, label *Label) error {
+func (s *Store) SetTx(ctx context.Context, tx txn.Tx, label *Label) error {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return err
@@ -66,72 +59,27 @@ func (s *Store) SetTx(ctx context.Context, db gadb.DBTX, label *Label) error {
 		return err
 	}
 
-	if n.Value == "" { // delete if value is empty
-		err = gadb.New(db).LabelDeleteKeyByTarget(ctx, gadb.LabelDeleteKeyByTargetParams{
-			Key:        label.Key,
-			ServiceID:  label.tgtSvc(),
-			ScheduleID: label.tgtSched(),
-			RotationID: label.tgtRot(),
-			EpID:       label.tgtEP(),
-		})
-		if err != nil {
-			return fmt.Errorf("delete label: %w", err)
-		}
-
-		return nil
+	if n.Value == "" {
+		return s.delta.deleteKey(ctx, tx, label)
 	}
-
-	err = gadb.New(db).LabelSetByTarget(ctx, gadb.LabelSetByTargetParams{
-		Key:        label.Key,
-		Value:      label.Value,
-		ServiceID:  label.tgtSvc(),
-		ScheduleID: label.tgtSched(),
-		RotationID: label.tgtRot(),
-		EpID:       label.tgtEP(),
-	})
-	if err != nil {
-		return fmt.Errorf("set label: %w", err)
-	}
-
-	return nil
+	return s.delta.set(ctx, tx, label)
 }
 
 // FindAllByTarget finds all labels for a particular target. It returns all key-value pairs.
-func (s *Store) FindAllByTarget(ctx context.Context, db gadb.DBTX, t assignment.Target) ([]Label, error) {
+func (s *Store) FindAllByTarget(ctx context.Context, tx txn.Tx, t assignment.Target) ([]Label, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return nil, err
 	}
 
-	label := Label{Target: t}
-	rows, err := gadb.New(db).LabelFindAllByTarget(ctx, gadb.LabelFindAllByTargetParams{
-		ServiceID:  label.tgtSvc(),
-		ScheduleID: label.tgtSched(),
-		RotationID: label.tgtRot(),
-		EpID:       label.tgtEP(),
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("find all labels by service: %w", err)
-	}
-
-	labels := make([]Label, len(rows))
-	for i, l := range rows {
-		labels[i].Key = l.Key
-		labels[i].Value = l.Value
-		labels[i].Target = t
-	}
-
-	return labels, nil
+	return s.delta.findAllByTarget(ctx, tx, t)
 }
 
-func (s *Store) UniqueKeysTx(ctx context.Context, db gadb.DBTX) ([]string, error) {
+func (s *Store) UniqueKeysTx(ctx context.Context, tx txn.Tx) ([]string, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return nil, err
 	}
 
-	return gadb.New(db).LabelUniqueKeys(ctx)
+	return s.delta.uniqueKeys(ctx, tx)
 }

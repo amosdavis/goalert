@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/gadb"
+	"github.com/target/goalert/txn"
 
-	"github.com/target/goalert/assignment"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/search"
 	"github.com/target/goalert/validation/validate"
@@ -37,7 +37,7 @@ type SearchCursor struct {
 	ID string `json:"i,omitempty"`
 }
 
-func (s *Store) Search(ctx context.Context, db gadb.DBTX, opts *SearchOptions) ([]UserOverride, error) {
+func (s *Store) Search(ctx context.Context, tx txn.Tx, opts *SearchOptions) ([]UserOverride, error) {
 	err := permission.LimitCheckAny(ctx, permission.User)
 	if err != nil {
 		return nil, err
@@ -88,33 +88,5 @@ func (s *Store) Search(ctx context.Context, db gadb.DBTX, opts *SearchOptions) (
 		arg.AfterID = uuid.NullUUID{UUID: id, Valid: true}
 	}
 
-	rows, err := gadb.New(db).OverrideSearch(ctx, arg)
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) > opts.Limit && opts.Limit > 0 {
-		rows = rows[:opts.Limit]
-	}
-
-	result := make([]UserOverride, len(rows))
-	for i, r := range rows {
-		var add, rem string
-		if r.AddUserID.Valid {
-			add = r.AddUserID.UUID.String()
-		}
-		if r.RemoveUserID.Valid {
-			rem = r.RemoveUserID.UUID.String()
-		}
-
-		result[i] = UserOverride{
-			ID:           r.ID.String(),
-			Start:        r.StartTime,
-			End:          r.EndTime,
-			AddUserID:    add,
-			RemoveUserID: rem,
-			Target:       assignment.ScheduleTarget(r.TgtScheduleID.String()),
-		}
-	}
-
-	return result, nil
+	return s.delta.search(ctx, tx, arg, opts.Limit)
 }

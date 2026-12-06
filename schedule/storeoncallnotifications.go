@@ -2,11 +2,11 @@ package schedule
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/txn"
 	"github.com/target/goalert/util/timeutil"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
@@ -15,7 +15,7 @@ import (
 const onCallNotificationRuleLimit = 50
 
 // SetOnCallNotificationRules will set/replace all notification rules for the given schedule ID.
-func (store *Store) SetOnCallNotificationRules(ctx context.Context, tx *sql.Tx, scheduleID uuid.UUID, rules []OnCallNotificationRule) error {
+func (store *Store) SetOnCallNotificationRules(ctx context.Context, tx txn.Tx, scheduleID uuid.UUID, rules []OnCallNotificationRule) error {
 	err := permission.LimitCheckAny(ctx, permission.User)
 	if err != nil {
 		return err
@@ -109,7 +109,7 @@ func (store *Store) SetOnCallNotificationRules(ctx context.Context, tx *sql.Tx, 
 }
 
 // OnCallNotificationRules returns the current set of OnCallNotificationRules for the provided scheduleID.
-func (store *Store) OnCallNotificationRules(ctx context.Context, tx *sql.Tx, scheduleID uuid.UUID) ([]OnCallNotificationRule, error) {
+func (store *Store) OnCallNotificationRules(ctx context.Context, tx txn.Tx, scheduleID uuid.UUID) ([]OnCallNotificationRule, error) {
 	err := permission.LimitCheckAny(ctx, permission.User)
 	if err != nil {
 		return nil, err

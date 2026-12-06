@@ -2,41 +2,16 @@ package notice
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/target/goalert/config"
-	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/permission"
-	"github.com/target/goalert/util"
 	"github.com/target/goalert/validation/validate"
 )
 
-// Store allows identifying notices for various targets.
+// Store allows identifying notices for various targets on the Delta backend.
 type Store struct {
-	db                        *sql.DB
-	findServicesByPolicyID    *sql.Stmt
-	findPolicyDurationMinutes *sql.Stmt
-}
-
-// NewStore creates a new DB and prepares all necessary SQL statements.
-func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
-	p := &util.Prepare{DB: db, Ctx: ctx}
-	return &Store{
-		db: db,
-		findServicesByPolicyID: p.P(`
-			SELECT COUNT(*)
-			FROM services
-			WHERE escalation_policy_id = $1
-		`),
-		findPolicyDurationMinutes: p.P(`
-			SELECT coalesce(SUM(s.delay*(e.repeat+1)), 0)
-		   	FROM escalation_policy_steps s join escalation_policies e
-		    		ON s.escalation_policy_id= e.id 
-			WHERE s.escalation_policy_id=$1
-		`),
-	}, p.Err
+	delta *deltaNotices
 }
 
 // FindAllPolicyNotices sets a notice for a Policy if it is not assigned to any services.
@@ -51,23 +26,22 @@ func (s *Store) FindAllPolicyNotices(ctx context.Context, policyID string) ([]No
 		return nil, err
 	}
 
-	var numServices int
-	err = s.findServicesByPolicyID.QueryRowContext(ctx, policyID).Scan(&numServices)
+	numServices, mins, err := s.delta.policyStats(ctx, policyID)
 	if err != nil {
 		return nil, err
 	}
+	return policyNotices(ctx, numServices, mins), nil
+}
 
+// policyNotices returns the notices for a policy that numServices services use
+// and that goes on for a number of minutes.
+func policyNotices(ctx context.Context, numServices, mins int) []Notice {
 	var notices []Notice
 	if numServices == 0 {
 		notices = append(notices, Notice{
 			Message: "Not assigned to a service",
 			Details: "To receive alerts for this configuration, assign this escalation policy to its relevant service.",
 		})
-	}
-	var mins int
-	err = s.findPolicyDurationMinutes.QueryRowContext(ctx, policyID).Scan(&mins)
-	if err != nil {
-		return nil, err
 	}
 
 	cfg := config.FromContext(ctx)
@@ -80,7 +54,7 @@ func (s *Store) FindAllPolicyNotices(ctx context.Context, policyID string) ([]No
 		})
 	}
 
-	return notices, nil
+	return notices
 }
 
 // FindAllServiceNotices returns any relevant notices for the given service. Currently returns
@@ -96,15 +70,18 @@ func (s *Store) FindAllServiceNotices(ctx context.Context, serviceID string) ([]
 		return nil, err
 	}
 
-	res, err := gadb.New(s.db).NoticeUnackedAlertsByService(ctx, uuid.MustParse(serviceID))
+	count, limit, err := s.delta.unackedAlerts(ctx, serviceID)
 	if err != nil {
 		return nil, err
 	}
+	return serviceNotices(float32(count), float32(limit)), nil
+}
 
-	count := float32(res.Count)
-	limit := float32(res.Max)
+// serviceNotices returns the notices for a service with count unacknowledged
+// alerts.
+func serviceNotices(count, limit float32) []Notice {
 	if limit < 0 { // limit is disabled
-		return nil, nil
+		return nil
 	}
 	details := fmt.Sprintf("New alerts will be rejected while at or above the limit (%v), acknowledge or close alerts to resolve.", count)
 
@@ -116,7 +93,7 @@ func (s *Store) FindAllServiceNotices(ctx context.Context, serviceID string) ([]
 				Message: "Unacknowledged alert limit reached",
 				Details: details,
 			},
-		}, nil
+		}
 	}
 
 	// nearing system limit notice
@@ -127,8 +104,8 @@ func (s *Store) FindAllServiceNotices(ctx context.Context, serviceID string) ([]
 				Message: "Near unacknowledged alert limit",
 				Details: details,
 			},
-		}, nil
+		}
 	}
 
-	return nil, nil
+	return nil
 }

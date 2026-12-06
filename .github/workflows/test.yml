@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: ['master']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install tools and JS dependencies
+        run: make node_modules
+      - name: JS format, lint and typecheck
+        run: |
+          npm run fmt
+          npm run lint
+          npm run check
+      - name: Go lint
+        run: make check-go
+      - name: Codecheck
+        run: ./devtools/ci/tasks/scripts/codecheck.sh
+      - name: Build production binary and self-test
+        run: |
+          make bin/goalert BUNDLE=1
+          ./bin/goalert self-test --offline
+      - name: Jest and Go unit tests
+        run: make test
+      - name: Install E2E tools and browser dependencies
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          make bin/tools/prometheus
+          npx playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11
+      - name: Playwright E2E
+        if: github.event_name == 'workflow_dispatch'
+        run: make playwright-run CI=1
+      - name: Cypress E2E (wide)
+        if: github.event_name == 'workflow_dispatch'
+        run: xvfb-run --auto-servernum make cy-wide-prod-run CI=1
+      - name: Cypress E2E (mobile)
+        if: github.event_name == 'workflow_dispatch'
+        run: xvfb-run --auto-servernum make cy-mobile-prod-run CI=1

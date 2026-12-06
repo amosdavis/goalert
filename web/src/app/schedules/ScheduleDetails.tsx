@@ -1,14 +1,12 @@
 import React, { useState, useCallback, Suspense } from 'react'
 import { gql, useQuery } from 'urql'
 import _ from 'lodash'
-import { Edit, Delete } from '@mui/icons-material'
 
 import DetailsPage from '../details/DetailsPage'
 import ScheduleEditDialog from './ScheduleEditDialog'
 import ScheduleDeleteDialog from './ScheduleDeleteDialog'
 import ScheduleCalendarQuery from './ScheduleCalendarQuery'
 import { QuerySetFavoriteButton } from '../util/QuerySetFavoriteButton'
-import CalendarSubscribeButton from './calendar-subscribe/CalendarSubscribeButton'
 import { ObjectNotFound, GenericError } from '../error-pages'
 import TempSchedDialog from './temp-sched/TempSchedDialog'
 import TempSchedDeleteConfirmation from './temp-sched/TempSchedDeleteConfirmation'
@@ -19,6 +17,7 @@ import { TempSchedValue, defaultTempSchedValue } from './temp-sched/sharedUtils'
 import { Redirect } from 'wouter'
 import { useScheduleTZ } from './useScheduleTZ'
 import { useURLParam } from '../actions'
+import { Delete, Edit } from '../icons'
 
 const query = gql`
   fragment ScheduleTitleQuery on Schedule {
@@ -173,12 +172,6 @@ export default function ScheduleDetails({
             </Suspense>
           </OverrideDialogContext.Provider>
         }
-        primaryActions={[
-          <CalendarSubscribeButton
-            key='primary-action-subscribe'
-            scheduleID={scheduleID}
-          />,
-        ]}
         secondaryActions={[
           {
             label: 'Edit',

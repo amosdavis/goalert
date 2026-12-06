@@ -1,0 +1,23 @@
+name: Filestore
+
+# The storage engine's durability and locking code is platform-specific, so
+# its tests (crash recovery, process kill, locking, permissions) run on every
+# supported OS (docs/filestore-failure-modes.md, F14).
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./filestore/... ./tablelog/... ./storagebackend/... ./objstore ./objstore/chunkstore/...
+      - run: go test -race -count=1 ./filestore/... ./tablelog/... ./storagebackend/... ./objstore ./objstore/chunkstore/...

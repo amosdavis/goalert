@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/target/goalert/config"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/notification"
-	"github.com/target/goalert/notification/twilio"
+
+	"github.com/target/goalert/permission"
+	"github.com/target/goalert/txn"
 	"github.com/target/goalert/user/contactmethod"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
@@ -75,12 +76,6 @@ func (a *ContactMethod) LastTestMessageState(ctx context.Context, obj *contactme
 		return nil, nil
 	}
 
-	cfg := config.FromContext(ctx)
-	if obj.Dest.Type == twilio.DestTypeTwilioSMS && cfg.Twilio.RCSSenderID != "" && status.SrcValue == cfg.Twilio.RCSSenderID {
-		// TODO: remove this when we have a better way to get the sender name
-		status.SrcValue = cfg.ApplicationName()
-	}
-
 	return notificationStateFromSendResult(status.Status, status.SrcValue), nil
 }
 
@@ -96,12 +91,6 @@ func (a *ContactMethod) LastVerifyMessageState(ctx context.Context, obj *contact
 	}
 	if status == nil {
 		return nil, nil
-	}
-
-	cfg := config.FromContext(ctx)
-	if obj.Dest.Type == twilio.DestTypeTwilioSMS && cfg.Twilio.RCSSenderID != "" && status.SrcValue == cfg.Twilio.RCSSenderID {
-		// TODO: remove this when we have a better way to get the sender name
-		status.SrcValue = cfg.ApplicationName()
 	}
 
 	return notificationStateFromSendResult(status.Status, status.SrcValue), nil
@@ -139,16 +128,28 @@ func (m *Mutation) CreateUserContactMethod(ctx context.Context, input graphql2.C
 		return nil, validation.NewFieldError("input", "must provide either dest or type/value")
 	}
 
-	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	// The contact method is normalized before the transaction, since that can
+	// call the provider's API (F3). The store checks the same permissions.
+	err := permission.LimitCheckAny(ctx, permission.System, permission.Admin, permission.MatchUser(input.UserID))
+	if err != nil {
+		return nil, err
+	}
+	cm, err = cm.Normalize(ctx, m.DestReg)
+	if err != nil {
+		return nil, err
+	}
+
+	var created *contactmethod.ContactMethod
+	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx txn.Tx) error {
 		var err error
-		cm, err = m.CMStore.Create(ctx, tx, cm)
+		created, err = m.CMStore.Create(ctx, tx, cm)
 		if err != nil {
 			return err
 		}
 
 		if input.NewUserNotificationRule != nil {
 			input.NewUserNotificationRule.UserID = &input.UserID
-			str := cm.ID.String()
+			str := created.ID.String()
 			input.NewUserNotificationRule.ContactMethodID = &str
 
 			_, err = m.CreateUserNotificationRule(ctx, *input.NewUserNotificationRule)
@@ -162,7 +163,7 @@ func (m *Mutation) CreateUserContactMethod(ctx context.Context, input graphql2.C
 		return nil, err
 	}
 
-	return cm, nil
+	return created, nil
 }
 
 func (m *Mutation) UpdateUserContactMethod(ctx context.Context, input graphql2.UpdateUserContactMethodInput) (bool, error) {
@@ -170,7 +171,7 @@ func (m *Mutation) UpdateUserContactMethod(ctx context.Context, input graphql2.U
 		return false, validation.NewFieldError("input.value", "cannot update value")
 	}
 
-	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx txn.Tx) error {
 		id, err := validate.ParseUUID("ID", input.ID)
 		if err != nil {
 			return err

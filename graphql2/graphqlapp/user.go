@@ -7,10 +7,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/auth/basic"
-	"github.com/target/goalert/calsub"
-	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/notification/twilio"
 	"github.com/target/goalert/schedule"
+	"github.com/target/goalert/txn"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 
@@ -41,7 +40,7 @@ func (a *User) OnCallOverview(ctx context.Context, obj *user.User) (*graphql2.On
 		return nil, err
 	}
 
-	data, err := gadb.New(a.DB).GQLUserOnCallOverview(ctx, id)
+	data, err := a.UserStore.OnCallOverview(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &graphql2.OnCallOverview{ServiceAssignments: []graphql2.OnCallServiceAssignment{}}, nil
 	}
@@ -126,16 +125,12 @@ func (a *User) NotificationRules(ctx context.Context, obj *user.User) ([]notific
 	return (*App)(a).FindManyNRsForUser(ctx, obj.ID)
 }
 
-func (a *User) CalendarSubscriptions(ctx context.Context, obj *user.User) ([]calsub.Subscription, error) {
-	return a.CalSubStore.FindAllByUser(ctx, obj.ID)
-}
-
 func (a *User) OnCallSteps(ctx context.Context, obj *user.User) ([]escalation.Step, error) {
 	return a.PolicyStore.FindAllOnCallStepsForUserTx(ctx, nil, obj.ID)
 }
 
 func (a *User) AssignedSchedules(ctx context.Context, obj *user.User) (schedules []schedule.Schedule, err error) {
-	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx txn.Tx) error {
 		err = validate.UUID("UserID", obj.ID)
 		if err != nil {
 			return err
@@ -167,7 +162,7 @@ func (a *Mutation) CreateBasicAuth(ctx context.Context, input graphql2.CreateBas
 		return false, err
 	}
 
-	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx txn.Tx) error {
 		return a.AuthBasicStore.CreateTx(ctx, tx, input.UserID, input.Username, pw)
 	})
 	if err != nil {
@@ -194,7 +189,7 @@ func (a *Mutation) UpdateBasicAuth(ctx context.Context, input graphql2.UpdateBas
 		return false, err
 	}
 
-	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx txn.Tx) error {
 		return a.AuthBasicStore.UpdateTx(ctx, tx, input.UserID, validatedPW, pw)
 	})
 	if err != nil {
@@ -237,7 +232,7 @@ func (a *Mutation) CreateUser(ctx context.Context, input graphql2.CreateUserInpu
 		usr.Role = permission.Role(*input.Role)
 	}
 
-	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err = withContextTx(ctx, a.DB, func(ctx context.Context, tx txn.Tx) error {
 		var err error
 		newUser, err = a.UserStore.InsertTx(ctx, tx, usr)
 		if err != nil {
@@ -260,7 +255,7 @@ func (a *Mutation) CreateUser(ctx context.Context, input graphql2.CreateUserInpu
 }
 
 func (a *Mutation) UpdateUser(ctx context.Context, input graphql2.UpdateUserInput) (bool, error) {
-	err := withContextTx(ctx, a.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err := withContextTx(ctx, a.DB, func(ctx context.Context, tx txn.Tx) error {
 		usr, err := a.UserStore.FindOneTx(ctx, tx, input.ID, true)
 		if err != nil {
 			return err

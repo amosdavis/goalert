@@ -13,7 +13,6 @@ import (
 	"github.com/pkg/errors"
 	"github.com/target/goalert/alert"
 	"github.com/target/goalert/alert/alertlog"
-	"github.com/target/goalert/alert/alertmetrics"
 	"github.com/target/goalert/assignment"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
@@ -21,21 +20,19 @@ import (
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/search"
 	"github.com/target/goalert/service"
+	"github.com/target/goalert/txn"
 	"github.com/target/goalert/util/log"
-	"github.com/target/goalert/util/timeutil"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
 
 type (
 	Alert              App
-	AlertMetric        App
 	AlertLogEntry      App
 	AlertLogEntryState App
 )
 
 func (a *App) Alert() graphql2.AlertResolver                 { return (*Alert)(a) }
-func (a *App) AlertMetric() graphql2.AlertMetricResolver     { return (*AlertMetric)(a) }
 func (a *App) AlertLogEntry() graphql2.AlertLogEntryResolver { return (*AlertLogEntry)(a) }
 
 func (a *AlertLogEntry) MessageID(ctx context.Context, obj *alertlog.Entry) (*string, error) {
@@ -50,16 +47,6 @@ func (a *AlertLogEntry) MessageID(ctx context.Context, obj *alertlog.Entry) (*st
 func (a *AlertLogEntry) ID(ctx context.Context, obj *alertlog.Entry) (int, error) {
 	e := *obj
 	return e.ID(), nil
-}
-
-func (a *AlertMetric) TimeToAck(ctx context.Context, obj *alertmetrics.Metric) (*timeutil.ISODuration, error) {
-	dur := timeutil.ISODurationFromTime(obj.TimeToAck)
-	return &dur, nil
-}
-
-func (a *AlertMetric) TimeToClose(ctx context.Context, obj *alertmetrics.Metric) (*timeutil.ISODuration, error) {
-	dur := timeutil.ISODurationFromTime(obj.TimeToClose)
-	return &dur, nil
 }
 
 func (a *AlertLogEntry) Timestamp(ctx context.Context, obj *alertlog.Entry) (*time.Time, error) {
@@ -200,7 +187,7 @@ func (q *Query) Alert(ctx context.Context, alertID int) (*alert.Alert, error) {
  * Merges favorites and user-specified serviceIDs in opts.FilterByServiceID
  */
 func (q *Query) mergeFavorites(ctx context.Context, svcs []string) ([]string, error) {
-	targets, err := q.FavoriteStore.FindAll(ctx, q.DB, permission.UserID(ctx), []assignment.TargetType{assignment.TargetTypeService})
+	targets, err := q.FavoriteStore.FindAll(ctx, nil, permission.UserID(ctx), []assignment.TargetType{assignment.TargetTypeService})
 	if err != nil {
 		return nil, err
 	}
@@ -306,12 +293,7 @@ func (q *Query) Alerts(ctx context.Context, opts *graphql2.AlertSearchOptions) (
 		if opts.NotCreatedBefore != nil {
 			s.NotBefore = *opts.NotCreatedBefore
 		}
-		if opts.ClosedBefore != nil {
-			s.ClosedBefore = *opts.ClosedBefore
-		}
-		if opts.NotClosedBefore != nil {
-			s.NotClosedBefore = *opts.NotClosedBefore
-		}
+
 	}
 
 	s.Limit++
@@ -370,10 +352,6 @@ func (a *Alert) Service(ctx context.Context, raw *alert.Alert) (*service.Service
 	return (*App)(a).FindOneService(ctx, raw.ServiceID)
 }
 
-func (a *Alert) Metrics(ctx context.Context, raw *alert.Alert) (*alertmetrics.Metric, error) {
-	return (*App)(a).FindOneAlertMetric(ctx, raw.ID)
-}
-
 func (m *Mutation) CloseMatchingAlert(ctx context.Context, input graphql2.CloseMatchingAlertInput) (bool, error) {
 	a := &alert.Alert{
 		ServiceID: input.ServiceID,
@@ -430,7 +408,7 @@ func (m *Mutation) CreateAlert(ctx context.Context, input graphql2.CreateAlertIn
 	}
 
 	var newAlert *alert.Alert
-	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	err := withContextTx(ctx, m.DB, func(ctx context.Context, tx txn.Tx) error {
 		var err error
 		newAlert, err = m.AlertStore.CreateTx(ctx, tx, a)
 		if err != nil {
@@ -534,7 +512,7 @@ func (a *Alert) PendingNotifications(ctx context.Context, obj *alert.Alert) ([]g
 		return nil, err
 	}
 
-	rows, err := gadb.New(a.DB).AllPendingMsgDests(ctx, gadb.AllPendingMsgDestsParams{
+	rows, err := a.AlertStore.PendingMessageDests(ctx, gadb.AllPendingMsgDestsParams{
 		AlertID:   int64(obj.ID),
 		ServiceID: uuid.MustParse(obj.ServiceID),
 	})

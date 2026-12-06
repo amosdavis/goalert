@@ -7,8 +7,9 @@ import (
 )
 
 func (app *App) initGraphQL(ctx context.Context) error {
+	db := app.stores.DB
 	app.graphql2 = &graphqlapp.App{
-		DB:                  app.db,
+		DB:                  db,
 		AuthBasicStore:      app.AuthBasicStore,
 		UserStore:           app.UserStore,
 		CMStore:             app.ContactMethodStore,
@@ -16,12 +17,10 @@ func (app *App) initGraphQL(ctx context.Context) error {
 		NCStore:             app.NCStore,
 		AlertStore:          app.AlertStore,
 		AlertLogStore:       app.AlertLogStore,
-		AlertMetricsStore:   app.AlertMetricsStore,
 		ServiceStore:        app.ServiceStore,
 		FavoriteStore:       app.FavoriteStore,
 		PolicyStore:         app.EscalationStore,
 		ScheduleStore:       app.ScheduleStore,
-		CalSubStore:         app.CalSubStore,
 		RotationStore:       app.RotationStore,
 		OnCallStore:         app.OnCallStore,
 		TimeZoneStore:       app.TimeZoneStore,
@@ -32,17 +31,15 @@ func (app *App) initGraphQL(ctx context.Context) error {
 		ConfigStore:         app.ConfigStore,
 		LimitStore:          app.LimitStore,
 		NotificationStore:   app.NotificationStore,
-		SlackStore:          app.slackChan,
-		HeartbeatStore:      app.HeartbeatStore,
 		NoticeStore:         app.NoticeStore,
 		Twilio:              app.twilioConfig,
 		AuthHandler:         app.AuthHandler,
 		NotificationManager: app.notificationManager,
-		AuthLinkStore:       app.AuthLinkStore,
-		SWO:                 app.cfg.SWO,
 		APIKeyStore:         app.APIKeyStore,
 		DestReg:             app.DestRegistry,
-		EncryptionKeys:      app.cfg.EncryptionKeys,
+		ReEncryptAll: func(ctx context.Context) error {
+			return app.storage.Tables.ReEncryptAll(ctx, db, app.cfg.EncryptionKeys)
+		},
 	}
 
 	return nil

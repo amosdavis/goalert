@@ -3,7 +3,6 @@ package config
 import (
 	"context"
 	cryptoRand "crypto/rand"
-	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -16,32 +15,29 @@ import (
 	"github.com/pkg/errors"
 	"github.com/target/goalert/keyring"
 	"github.com/target/goalert/permission"
-	"github.com/target/goalert/util"
+	"github.com/target/goalert/txn"
 	"github.com/target/goalert/util/errutil"
 	"github.com/target/goalert/util/jsonutil"
 	"github.com/target/goalert/util/log"
-	"github.com/target/goalert/util/sqlutil"
 )
 
-// Store handles saving and loading configuration from a postgres database.
+// Store handles saving and loading configuration on the Delta backend.
 type Store struct {
-	rawCfg             Config
-	cfgVers            int
-	fallbackURL        string
-	explicitURL        string
-	ingressEmailDomain string
-	mx                 sync.RWMutex
-	db                 *sql.DB
-	keys               keyring.Keys
-	latestConfig       *sql.Stmt
-	setConfig          *sql.Stmt
-	lock               *sql.Stmt
+	rawCfg      Config
+	cfgVers     int
+	fallbackURL string
+	explicitURL string
+	mx          sync.RWMutex
+	txdb        txn.DB
+	delta       *DeltaTables
+	changes     <-chan struct{} // config changes on the Delta backend
+	keys        keyring.Keys
 
 	closeCh chan struct{}
 }
 
+// StoreConfig is what a config store needs besides its tables.
 type StoreConfig struct {
-	DB   *sql.DB
 	Keys keyring.Keys
 
 	// FallbackURL is the URL to use when the DB config does not specify a public URL.
@@ -49,44 +45,32 @@ type StoreConfig struct {
 
 	// ExplicitURL is the full public URL to use for all links.
 	ExplicitURL string
-
-	// IngressEmailDomain is the domain to use for ingress email addresses.
-	IngressEmailDomain string
 }
 
-// NewStore will create a new Store with the given StoreConfig parameters. It will automatically detect
-// new configuration changes.
-func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
-	p := util.Prepare{Ctx: ctx, DB: cfg.DB}
-
-	s := &Store{
-		db:                 cfg.DB,
-		fallbackURL:        cfg.FallbackURL,
-		explicitURL:        cfg.ExplicitURL,
-		ingressEmailDomain: cfg.IngressEmailDomain,
-		latestConfig:       p.P(`select id, data, schema from config where schema <= $1 order by id desc limit 1`),
-		setConfig:          p.P(`insert into config (id, schema, data) values (DEFAULT, $1, $2) returning (id)`),
-		lock:               p.P(`lock config in exclusive mode`),
-		keys:               cfg.Keys,
-		closeCh:            make(chan struct{}),
+func newStore(cfg StoreConfig, db txn.DB) *Store {
+	return &Store{
+		txdb:        db,
+		fallbackURL: cfg.FallbackURL,
+		explicitURL: cfg.ExplicitURL,
+		keys:        cfg.Keys,
+		closeCh:     make(chan struct{}),
 	}
+}
 
-	if p.Err != nil {
-		return nil, p.Err
-	}
-
+// start loads the config, and keeps reloading it to pick up changes.
+func (s *Store) start(ctx context.Context) error {
 	var err error
 	permission.SudoContext(ctx, func(ctx context.Context) {
 		err = s.Reload(ctx)
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	var seed int64
 	err = binary.Read(cryptoRand.Reader, binary.BigEndian, &seed)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	src := rand.New(rand.NewSource(
 		seed,
@@ -108,6 +92,15 @@ func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
 						log.Log(ctx, errors.Wrap(err, "config auto-reload"))
 					}
 				})
+			case <-s.changes:
+				// A new version, from this pod or another: reload now, as
+				// the Postgres store did on its NOTIFY.
+				permission.SudoContext(logger.BackgroundContext(), func(ctx context.Context) {
+					err := s.Reload(ctx)
+					if err != nil {
+						log.Log(ctx, errors.Wrap(err, "config reload on change"))
+					}
+				})
 			case s.closeCh <- struct{}{}:
 				close(s.closeCh)
 				return
@@ -115,7 +108,7 @@ func NewStore(ctx context.Context, cfg StoreConfig) (*Store, error) {
 		}
 	}()
 
-	return s, nil
+	return nil
 }
 
 // Shutdown stops the config reloader.
@@ -128,14 +121,6 @@ func (s *Store) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-func wrapTx(ctx context.Context, tx *sql.Tx, stmt *sql.Stmt) *sql.Stmt {
-	if tx == nil {
-		return stmt
-	}
-
-	return tx.StmtContext(ctx, stmt)
-}
-
 // Reload will re-read and update the current config state from the DB.
 func (s *Store) Reload(ctx context.Context) error {
 	cfg, id, err := s.reloadTx(ctx, nil)
@@ -145,7 +130,6 @@ func (s *Store) Reload(ctx context.Context) error {
 	rawCfg := *cfg
 	rawCfg.fallbackURL = s.fallbackURL
 	rawCfg.explicitURL = s.explicitURL
-	rawCfg.intEmailDomain = s.ingressEmailDomain
 
 	err = cfg.Validate()
 	if err != nil {
@@ -201,18 +185,19 @@ func (s *Store) ServeConfig(w http.ResponseWriter, req *http.Request) {
 }
 
 // ConfigData will return the current raw config data from the DB.
-func (s *Store) ConfigData(ctx context.Context, tx *sql.Tx) (id, schemaVersion int, data []byte, err error) {
+func (s *Store) ConfigData(ctx context.Context, tx txn.Tx) (id, schemaVersion int, data []byte, err error) {
 	err = permission.LimitCheckAny(ctx, permission.System, permission.Admin)
 	if err != nil {
 		return 0, 0, nil, err
 	}
 
-	err = wrapTx(ctx, tx, s.latestConfig).QueryRowContext(ctx, SchemaVersion).Scan(&id, &data, &schemaVersion)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, SchemaVersion, []byte("{}"), nil
-	}
+	var found bool
+	id, schemaVersion, data, found, err = s.deltaLatest(ctx, tx)
 	if err != nil {
 		return 0, 0, nil, err
+	}
+	if !found {
+		return 0, SchemaVersion, []byte("{}"), nil
 	}
 
 	data, _, err = s.keys.Decrypt(data)
@@ -224,7 +209,7 @@ func (s *Store) ConfigData(ctx context.Context, tx *sql.Tx) (id, schemaVersion i
 }
 
 // SetConfigData will replace the current DB config with data.
-func (s *Store) SetConfigData(ctx context.Context, tx *sql.Tx, data []byte) (int, error) {
+func (s *Store) SetConfigData(ctx context.Context, tx txn.Tx, data []byte) (int, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.Admin)
 	if err != nil {
 		return 0, err
@@ -241,16 +226,10 @@ func (s *Store) SetConfigData(ctx context.Context, tx *sql.Tx, data []byte) (int
 		return 0, errors.Wrap(err, "encrypt config")
 	}
 
-	var id int
-	err = wrapTx(ctx, tx, s.setConfig).QueryRowContext(ctx, SchemaVersion, data).Scan(&id)
-	if err != nil {
-		return 0, err
-	}
-
-	return id, nil
+	return s.deltaInsert(ctx, tx, data)
 }
 
-func (s *Store) reloadTx(ctx context.Context, tx *sql.Tx) (*Config, int, error) {
+func (s *Store) reloadTx(ctx context.Context, tx txn.Tx) (*Config, int, error) {
 	id, schemaVersion, data, err := s.ConfigData(ctx, tx)
 	if err != nil {
 		return nil, 0, err
@@ -277,17 +256,12 @@ func (s *Store) UpdateConfig(ctx context.Context, fn func(Config) (Config, error
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	var id int
+	err = s.txdb.Run(ctx, nil, func(tx txn.Tx) error {
+		var err error
+		id, err = s.updateConfigTx(ctx, tx, fn)
 		return err
-	}
-	defer sqlutil.Rollback(ctx, "config: update", tx)
-
-	id, err := s.updateConfigTx(ctx, tx, fn)
-	if err != nil {
-		return err
-	}
-	err = tx.Commit()
+	})
 	if err != nil {
 		return err
 	}
@@ -302,12 +276,9 @@ func (s *Store) SetConfig(ctx context.Context, cfg Config) error {
 	return s.UpdateConfig(ctx, func(Config) (Config, error) { return cfg, nil })
 }
 
-func (s *Store) updateConfigTx(ctx context.Context, tx *sql.Tx, fn func(Config) (Config, error)) (int, error) {
-	_, err := tx.StmtContext(ctx, s.lock).ExecContext(ctx)
-	if err != nil {
-		return 0, err
-	}
-
+func (s *Store) updateConfigTx(ctx context.Context, tx txn.Tx, fn func(Config) (Config, error)) (int, error) {
+	// A transaction that loses a race runs again (F4), which keeps the
+	// read-modify-write whole, so fn must do no I/O (F3).
 	cfg, _, err := s.reloadTx(ctx, tx)
 	if err != nil {
 		return 0, err

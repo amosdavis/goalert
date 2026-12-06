@@ -7,7 +7,7 @@ import (
 
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/permission"
-	"github.com/target/goalert/util"
+	"github.com/target/goalert/txn"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 
@@ -18,26 +18,9 @@ import (
 // Store can create new user/pass links and validate a username and password. bcrypt is used
 // for password storage & verification.
 type Store struct {
-	insert        *sql.Stmt
-	getByUsername *sql.Stmt
-	getByID       *sql.Stmt
-	update        *sql.Stmt
-
 	mx sync.Mutex
-}
 
-// NewStore creates a new DB. Error is returned if the prepared statements fail to register.
-func NewStore(ctx context.Context, db *sql.DB) (*Store, error) {
-	p := &util.Prepare{
-		DB:  db,
-		Ctx: ctx,
-	}
-	return &Store{
-		insert:        p.P("INSERT INTO auth_basic_users (user_id, username, password_hash) VALUES ($1, $2, $3)"),
-		getByUsername: p.P("SELECT user_id, password_hash FROM auth_basic_users WHERE username = $1"),
-		getByID:       p.P("SELECT password_hash FROM auth_basic_users WHERE user_id = $1"),
-		update:        p.P("UPDATE auth_basic_users SET password_hash = $2 WHERE user_id = $1"),
-	}, p.Err
+	delta *deltaStore // delta.go
 }
 
 // HashedPassword is an interface that can be used to store a password.
@@ -103,7 +86,7 @@ func (b *Store) NewHashedPassword(ctx context.Context, password string) (HashedP
 // CreateTx should add a new entry for the username/password combination linking to userID.
 // An error is returned if the username is not unique or the userID is invalid.
 // Must have same user or admin role.
-func (b *Store) CreateTx(ctx context.Context, tx *sql.Tx, userID, username string, password HashedPassword) error {
+func (b *Store) CreateTx(ctx context.Context, tx txn.Tx, userID, username string, password HashedPassword) error {
 	err := ValidateBasicAuth(ctx)
 	if err != nil {
 		return err
@@ -122,12 +105,11 @@ func (b *Store) CreateTx(ctx context.Context, tx *sql.Tx, userID, username strin
 		return err
 	}
 
-	_, err = tx.StmtContext(ctx, b.insert).ExecContext(ctx, userID, username, password.Hash())
-	return err
+	return b.delta.insert(ctx, tx, userID, username, password.Hash())
 }
 
 // UpdateTx updates a user's password. oldPass is required if the current context is not an admin.
-func (b *Store) UpdateTx(ctx context.Context, tx *sql.Tx, userID string, oldPass ValidatedPassword, newPass HashedPassword) error {
+func (b *Store) UpdateTx(ctx context.Context, tx txn.Tx, userID string, oldPass ValidatedPassword, newPass HashedPassword) error {
 	err := ValidateBasicAuth(ctx)
 	if err != nil {
 		return err
@@ -150,12 +132,7 @@ func (b *Store) UpdateTx(ctx context.Context, tx *sql.Tx, userID string, oldPass
 		return validation.NewFieldError("OldPassword", "Previous password required")
 	}
 
-	res, err := tx.StmtContext(ctx, b.update).ExecContext(ctx, userID, newPass.Hash())
-	if err != nil {
-		return err
-	}
-
-	count, err := res.RowsAffected()
+	count, err := b.delta.update(ctx, tx, userID, newPass.Hash())
 	if err != nil {
 		return err
 	}
@@ -177,9 +154,7 @@ func (b *Store) Validate(ctx context.Context, username, password string) (string
 		return "", err
 	}
 
-	row := b.getByUsername.QueryRowContext(ctx, username)
-	var userID, hashed string
-	err = row.Scan(&userID, &hashed)
+	userID, hashed, err := b.delta.byUsernameHash(ctx, username)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", errors.New("invalid username")
@@ -221,8 +196,7 @@ func (b *Store) ValidatePassword(ctx context.Context, password string) (Validate
 		return nil, err
 	}
 
-	var hash string
-	err = b.getByID.QueryRowContext(ctx, userID).Scan(&hash)
+	hash, err := b.delta.hash(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("unknown userID")
 	}

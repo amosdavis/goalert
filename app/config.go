@@ -8,7 +8,6 @@ import (
 	"github.com/target/goalert/config"
 	"github.com/target/goalert/expflag"
 	"github.com/target/goalert/keyring"
-	"github.com/target/goalert/swo"
 	"github.com/target/goalert/util/log"
 )
 
@@ -26,30 +25,12 @@ type Config struct {
 	APIOnly     bool
 	LogEngine   bool
 
-	ForceRiverDBTime bool
-
 	PublicURL string
 
 	TLSListenAddr string
 	TLSConfig     *tls.Config
 
-	SysAPIListenAddr string
-	SysAPICertFile   string
-	SysAPIKeyFile    string
-	SysAPICAFile     string
-
-	SMTPListenAddr        string
-	SMTPListenAddrTLS     string
-	SMTPMaxRecipients     int
-	TLSConfigSMTP         *tls.Config
-	SMTPAdditionalDomains string
-
-	EmailIntegrationDomain string
-
 	HTTPPrefix string
-
-	DBMaxOpen int
-	DBMaxIdle int
 
 	MaxReqBodyBytes   int64
 	MaxReqHeaderBytes int
@@ -59,20 +40,28 @@ type Config struct {
 	EnableSecureHeaders bool
 
 	TwilioBaseURL string
-	SlackBaseURL  string
 
-	SlackMaxChannelPages int
+	// EventHubConnection, when set, makes the app read alerts from an Azure
+	// Event Hub (see eventhub). It is the app-level equivalent of the
+	// EventHub config fields, for environments that keep secrets out of the
+	// config store.
+	EventHubConnectionString string
+	EventHubName             string
+	EventHubConsumerGroup    string
+	EventHubStartAtEarliest  bool
 
-	DBURL     string
-	DBURLNext string
+	// StorageObjects and StorageLog are where GoAlert's data is
+	// (storagebackend.Config).
+	StorageObjects string
+	StorageLog     string
+	// PodName, if set, names this pod in the commits it writes.
+	PodName string
 
 	StatusAddr string
 
 	EngineCycleTime time.Duration
 
 	EncryptionKeys keyring.Keys
-
-	RegionName string
 
 	StubNotifiers bool
 
@@ -81,7 +70,4 @@ type Config struct {
 	// InitialConfig will be pushed into the config store
 	// if specified before the engine is started.
 	InitialConfig *config.Config
-
-	// SWO should be set to operate in switchover mode.
-	SWO *swo.Manager
 }

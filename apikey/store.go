@@ -4,38 +4,30 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
 	"github.com/target/goalert/keyring"
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/util/log"
-	"github.com/target/goalert/util/sqlutil"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
 
-// Store is used to manage API keys.
+// Store is used to manage API keys on the Delta backend.
 type Store struct {
-	db  *sql.DB
 	key keyring.Keyring
 
 	polCache      *polCache
 	lastUsedCache *lastUsedCache
+
+	delta *deltaStore
 }
 
-// NewStore will create a new Store.
-func NewStore(ctx context.Context, db *sql.DB, key keyring.Keyring) (*Store, error) {
-	s := &Store{
-		db:  db,
-		key: key,
-	}
-
+func (s *Store) initCaches() {
 	s.polCache = newPolCache(polCacheConfig{
 		FillFunc: s._fetchPolicyInfo,
 		Verify:   s._verifyPolicyID,
@@ -43,8 +35,6 @@ func NewStore(ctx context.Context, db *sql.DB, key keyring.Keyring) (*Store, err
 	})
 
 	s.lastUsedCache = newLastUsedCache(1000, s._updateLastUsed)
-
-	return s, nil
 }
 
 type APIKeyInfo struct {
@@ -67,55 +57,22 @@ func (s *Store) FindAllAdminGraphQLKeys(ctx context.Context) ([]APIKeyInfo, erro
 		return nil, err
 	}
 
-	keys, err := gadb.New(s.db).APIKeyList(ctx)
+	return s.delta.list(ctx)
+}
+
+// listPolicy parses a key's policy for listing. If this version can't read
+// it, that is logged and the key is left out.
+func listPolicy(ctx context.Context, id uuid.UUID, data []byte) (p GQLPolicy, ok bool) {
+	err := json.Unmarshal(data, &p)
 	if err != nil {
-		return nil, err
+		log.Log(ctx, fmt.Errorf("invalid policy for key %s: %w", id, err))
+		return p, false
 	}
-
-	res := make([]APIKeyInfo, 0, len(keys))
-	for _, k := range keys {
-		k := k
-
-		var p GQLPolicy
-		err = json.Unmarshal(k.Policy, &p)
-		if err != nil {
-			log.Log(ctx, fmt.Errorf("invalid policy for key %s: %w", k.ID, err))
-			continue
-		}
-		if p.Version != 1 {
-			log.Log(ctx, fmt.Errorf("unknown policy version for key %s: %d", k.ID, p.Version))
-			continue
-		}
-
-		var lastUsed *APIKeyUsage
-		if k.LastUsedAt.Valid {
-			var ip string
-			if k.LastIpAddress.Valid {
-				ip = k.LastIpAddress.IPNet.IP.String()
-			}
-			lastUsed = &APIKeyUsage{
-				UserAgent: k.LastUserAgent.String,
-				IP:        ip,
-				Time:      k.LastUsedAt.Time,
-			}
-		}
-
-		res = append(res, APIKeyInfo{
-			ID:          k.ID,
-			Name:        k.Name,
-			Description: k.Description,
-			ExpiresAt:   k.ExpiresAt,
-			LastUsed:    lastUsed,
-			CreatedAt:   k.CreatedAt,
-			UpdatedAt:   k.UpdatedAt,
-			CreatedBy:   &k.CreatedBy.UUID,
-			UpdatedBy:   &k.UpdatedBy.UUID,
-			Query:       p.Query,
-			Role:        p.Role,
-		})
+	if p.Version != 1 {
+		log.Log(ctx, fmt.Errorf("unknown policy version for key %s: %d", id, p.Version))
+		return p, false
 	}
-
-	return res, nil
+	return p, true
 }
 
 type APIKeyUsage struct {
@@ -146,34 +103,7 @@ func (s *Store) UpdateAdminGraphQLKey(ctx context.Context, id uuid.UUID, name, d
 		return err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer sqlutil.Rollback(ctx, "UpdateAdminGraphQLKey", tx)
-
-	key, err := gadb.New(tx).APIKeyForUpdate(ctx, id)
-	if err != nil {
-		return err
-	}
-	if name != nil {
-		key.Name = *name
-	}
-	if desc != nil {
-		key.Description = *desc
-	}
-
-	err = gadb.New(tx).APIKeyUpdate(ctx, gadb.APIKeyUpdateParams{
-		ID:          id,
-		Name:        key.Name,
-		Description: key.Description,
-		UpdatedBy:   permission.UserNullUUID(ctx),
-	})
-	if err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	return s.delta.update(ctx, id, name, desc, permission.UserNullUUID(ctx))
 }
 
 func (s *Store) DeleteAdminGraphQLKey(ctx context.Context, id uuid.UUID) error {
@@ -182,10 +112,7 @@ func (s *Store) DeleteAdminGraphQLKey(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 
-	return gadb.New(s.db).APIKeyDelete(ctx, gadb.APIKeyDeleteParams{
-		DeletedBy: permission.UserNullUUID(ctx),
-		ID:        id,
-	})
+	return s.delta.revoke(ctx, id, permission.UserNullUUID(ctx))
 }
 
 func (s *Store) AuthorizeGraphQL(ctx context.Context, tok, ua, ip string) (context.Context, error) {
@@ -273,15 +200,7 @@ func (s *Store) CreateAdminGraphQLKey(ctx context.Context, opt NewAdminGQLKeyOpt
 	}
 
 	id := uuid.New()
-	err = gadb.New(s.db).APIKeyInsert(ctx, gadb.APIKeyInsertParams{
-		ID:          id,
-		Name:        opt.Name,
-		Description: opt.Desc,
-		ExpiresAt:   opt.Expires,
-		Policy:      policyData,
-		CreatedBy:   permission.UserNullUUID(ctx),
-		UpdatedBy:   permission.UserNullUUID(ctx),
-	})
+	err = s.delta.insert(ctx, id, opt, policyData, permission.UserNullUUID(ctx))
 	if err != nil {
 		return uuid.Nil, "", err
 	}

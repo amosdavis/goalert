@@ -2,13 +2,11 @@ package alert
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 
-	"github.com/sqlc-dev/pqtype"
-	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/permission"
+	"github.com/target/goalert/txn"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
@@ -21,22 +19,25 @@ type metadataDBFormat struct {
 }
 
 // Metadata returns the metadata for a single alert. If err == nil, meta is guaranteed to be non-nil. If the alert has no metadata, an empty map is returned.
-func (s *Store) Metadata(ctx context.Context, db gadb.DBTX, alertID int) (meta map[string]string, err error) {
+func (s *Store) Metadata(ctx context.Context, tx txn.Tx, alertID int) (meta map[string]string, err error) {
 	err = permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return nil, err
 	}
 
-	md, err := gadb.New(db).Alert_GetAlertMetadata(ctx, int64(alertID))
-	if errors.Is(err, sql.ErrNoRows) || !md.Valid {
-		return map[string]string{}, nil
-	}
+	rows, err := s.delta.findMetadata(ctx, tx, []int{alertID})
 	if err != nil {
 		return nil, err
 	}
+	if len(rows) == 0 || rows[0].Metadata == nil {
+		return map[string]string{}, nil
+	}
+	return parseMetadata(rows[0].Metadata)
+}
 
+func parseMetadata(md json.RawMessage) (map[string]string, error) {
 	var doc metadataDBFormat
-	err = json.Unmarshal(md.RawMessage, &doc)
+	err := json.Unmarshal(md, &doc)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +55,7 @@ type MetadataAlertID struct {
 	Meta map[string]string
 }
 
-func (s Store) FindManyMetadata(ctx context.Context, db gadb.DBTX, alertIDs []int) ([]MetadataAlertID, error) {
+func (s Store) FindManyMetadata(ctx context.Context, tx txn.Tx, alertIDs []int) ([]MetadataAlertID, error) {
 	err := permission.LimitCheckAny(ctx, permission.System, permission.User)
 	if err != nil {
 		return nil, err
@@ -64,41 +65,22 @@ func (s Store) FindManyMetadata(ctx context.Context, db gadb.DBTX, alertIDs []in
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]int64, len(alertIDs))
-	for i, id := range alertIDs {
-		ids[i] = int64(id)
-	}
-
-	rows, err := gadb.New(db).Alert_GetAlertManyMetadata(ctx, ids)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	rows, err := s.delta.findMetadata(ctx, tx, alertIDs)
 	if err != nil {
 		return nil, err
 	}
-
 	res := make([]MetadataAlertID, len(rows))
 	for i, r := range rows {
-		var doc metadataDBFormat
-		err = json.Unmarshal(r.Metadata.RawMessage, &doc)
+		res[i].ID = r.AlertID
+		res[i].Meta, err = parseMetadata(r.Metadata)
 		if err != nil {
 			return nil, err
 		}
-
-		if doc.Type != metaV1 || doc.AlertMetaV1 == nil {
-			return nil, errors.New("unsupported metadata type")
-		}
-
-		res[i] = MetadataAlertID{
-			ID:   r.AlertID,
-			Meta: doc.AlertMetaV1,
-		}
 	}
-
 	return res, nil
 }
 
-func (s Store) SetMetadataTx(ctx context.Context, db gadb.DBTX, alertID int, meta map[string]string) error {
+func (s Store) SetMetadataTx(ctx context.Context, tx txn.Tx, alertID int, meta map[string]string) error {
 	err := permission.LimitCheckAny(ctx, permission.User, permission.Service)
 	if err != nil {
 		return err
@@ -118,20 +100,13 @@ func (s Store) SetMetadataTx(ctx context.Context, db gadb.DBTX, alertID int, met
 		return err
 	}
 
-	rowCount, err := gadb.New(db).Alert_SetAlertMetadata(ctx, gadb.Alert_SetAlertMetadataParams{
-		ID:        int64(alertID),
-		ServiceID: permission.ServiceNullUUID(ctx), // only provide service_id restriction if request is from a service
-		Metadata:  pqtype.NullRawMessage{Valid: true, RawMessage: json.RawMessage(md)},
-	})
+	ok, err := s.delta.setMetadata(ctx, tx, alertID, md)
 	if err != nil {
 		return err
 	}
-
-	if rowCount == 0 {
-		// shouldn't happen, but just in case
+	if !ok {
 		return permission.NewAccessDenied("alert closed, invalid, or wrong service")
 	}
-
 	return nil
 }
 

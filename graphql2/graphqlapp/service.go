@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/target/goalert/alert/alertlog"
@@ -13,7 +12,7 @@ import (
 	"github.com/target/goalert/escalation"
 	"github.com/target/goalert/gadb"
 	"github.com/target/goalert/graphql2"
-	"github.com/target/goalert/heartbeat"
+
 	"github.com/target/goalert/integrationkey"
 	"github.com/target/goalert/label"
 	"github.com/target/goalert/notice"
@@ -21,8 +20,7 @@ import (
 	"github.com/target/goalert/permission"
 	"github.com/target/goalert/search"
 	"github.com/target/goalert/service"
-	"github.com/target/goalert/util/sqlutil"
-	"github.com/target/goalert/util/timeutil"
+	"github.com/target/goalert/txn"
 	"github.com/target/goalert/validation"
 	"github.com/target/goalert/validation/validate"
 )
@@ -98,57 +96,6 @@ func (s *Service) RecentEvents(ctx context.Context, obj *service.Service, opts *
 	return (*App)(s).RecentAlertEvents(ctx, opts, alertlog.SearchOptions{FilterServiceID: &id})
 }
 
-func (s *Service) AlertStats(ctx context.Context, svc *service.Service, input *graphql2.ServiceAlertStatsOptions) (*graphql2.AlertStats, error) {
-	if input == nil {
-		input = &graphql2.ServiceAlertStatsOptions{}
-	}
-	if input.TsOptions == nil {
-		input.TsOptions = &graphql2.TimeSeriesOptions{
-			BucketDuration: timeutil.ISODuration{DayPart: 1},
-		}
-	}
-
-	var start time.Time
-	end := time.Now()
-	if input.Start != nil {
-		start = *input.Start
-	}
-	if input.End != nil {
-		end = *input.End
-	}
-
-	res := timeutil.ISODuration{DayPart: 1}
-	origin := start
-	if input.TsOptions != nil {
-		res = input.TsOptions.BucketDuration
-		if input.TsOptions.BucketOrigin != nil {
-			origin = *input.TsOptions.BucketOrigin
-		}
-	}
-
-	var stats graphql2.AlertStats
-	rows, err := (*App)(s).FindAlertStats(ctx, AlertStatsParam{
-		Stride:    res.PGXInterval(),
-		Origin:    origin,
-		StartTime: start,
-		EndTime:   end,
-	}, uuid.MustParse(svc.ID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return &stats, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		end := res.AddTo(r.Bucket)
-		stats.AlertCount = append(stats.AlertCount, graphql2.TimeSeriesBucket{Start: r.Bucket, End: end, Value: float64(r.AlertCount)})
-		stats.EscalatedCount = append(stats.EscalatedCount, graphql2.TimeSeriesBucket{Start: r.Bucket, End: end, Value: float64(r.EscalatedCount)})
-		stats.AvgAckSec = append(stats.AvgAckSec, graphql2.TimeSeriesBucket{Start: r.Bucket, End: end, Value: r.AvgTimeToAckSeconds})
-		stats.AvgCloseSec = append(stats.AvgCloseSec, graphql2.TimeSeriesBucket{Start: r.Bucket, End: end, Value: r.AvgTimeToCloseSeconds})
-	}
-	return &stats, nil
-}
-
 func (s *Service) AlertsByStatus(ctx context.Context, svc *service.Service) (*graphql2.AlertsByStatus, error) {
 	rows, err := (*App)(s).FindAlertCountByStatus(ctx, uuid.MustParse(svc.ID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -178,7 +125,7 @@ func (s *Service) Notices(ctx context.Context, raw *service.Service) ([]notice.N
 }
 
 func (s *Service) Labels(ctx context.Context, raw *service.Service) ([]label.Label, error) {
-	return s.LabelStore.FindAllByTarget(ctx, s.DB, assignment.ServiceTarget(raw.ID))
+	return s.LabelStore.FindAllByTarget(ctx, nil, assignment.ServiceTarget(raw.ID))
 }
 
 func (s *Service) EscalationPolicy(ctx context.Context, raw *service.Service) (*escalation.Policy, error) {
@@ -197,16 +144,17 @@ func (s *Service) IntegrationKeys(ctx context.Context, raw *service.Service) ([]
 	return s.IntKeyStore.FindAllByService(ctx, raw.ID)
 }
 
-func (s *Service) HeartbeatMonitors(ctx context.Context, raw *service.Service) ([]heartbeat.Monitor, error) {
-	return s.HeartbeatStore.FindAllByService(ctx, raw.ID)
-}
-
 func (m *Mutation) CreateService(ctx context.Context, input graphql2.CreateServiceInput) (result *service.Service, err error) {
 	if input.NewEscalationPolicy != nil && input.EscalationPolicyID != nil && *input.EscalationPolicyID != "" {
 		return nil, validation.NewFieldError("newEscalationPolicy", "cannot be used with `escalationPolicyID`.")
 	}
 
-	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx *sql.Tx) error {
+	if input.NewEscalationPolicy != nil {
+		for _, step := range input.NewEscalationPolicy.Steps {
+			ctx = (*App)(m).resolveDests(ctx, step.Actions...)
+		}
+	}
+	err = withContextTx(ctx, m.DB, func(ctx context.Context, tx txn.Tx) error {
 		svc := &service.Service{
 			Name: input.Name,
 		}
@@ -265,14 +213,6 @@ func (m *Mutation) CreateService(ctx context.Context, input graphql2.CreateServi
 			}
 		}
 
-		for i, hb := range input.NewHeartbeatMonitors {
-			hb.ServiceID = &result.ID
-			_, err = m.CreateHeartbeatMonitor(ctx, hb)
-			if err != nil {
-				return validation.AddPrefix("newHeartbeatMonitors["+strconv.Itoa(i)+"].", err)
-			}
-		}
-
 		for i, lbl := range input.Labels {
 			lbl.Target = &assignment.RawTarget{Type: assignment.TargetTypeService, ID: result.ID}
 			_, err = m.SetLabel(ctx, lbl)
@@ -288,37 +228,28 @@ func (m *Mutation) CreateService(ctx context.Context, input graphql2.CreateServi
 }
 
 func (a *Mutation) UpdateService(ctx context.Context, input graphql2.UpdateServiceInput) (bool, error) {
-	tx, err := a.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer sqlutil.Rollback(ctx, "graphql: update service", tx)
+	err := a.DB.Run(ctx, nil, func(tx txn.Tx) error {
+		svc, err := a.ServiceStore.FindOneForUpdate(ctx, tx, input.ID)
+		if err != nil {
+			return err
+		}
 
-	svc, err := a.ServiceStore.FindOneForUpdate(ctx, tx, input.ID)
-	if err != nil {
-		return false, err
-	}
+		if input.Name != nil {
+			svc.Name = *input.Name
+		}
+		if input.Description != nil {
+			svc.Description = *input.Description
+		}
+		if input.EscalationPolicyID != nil {
+			svc.EscalationPolicyID = *input.EscalationPolicyID
+		}
 
-	if input.Name != nil {
-		svc.Name = *input.Name
-	}
-	if input.Description != nil {
-		svc.Description = *input.Description
-	}
-	if input.EscalationPolicyID != nil {
-		svc.EscalationPolicyID = *input.EscalationPolicyID
-	}
+		if input.MaintenanceExpiresAt != nil {
+			svc.MaintenanceExpiresAt = *input.MaintenanceExpiresAt
+		}
 
-	if input.MaintenanceExpiresAt != nil {
-		svc.MaintenanceExpiresAt = *input.MaintenanceExpiresAt
-	}
-
-	err = a.ServiceStore.UpdateTx(ctx, tx, svc)
-	if err != nil {
-		return false, err
-	}
-
-	err = tx.Commit()
+		return a.ServiceStore.UpdateTx(ctx, tx, svc)
+	})
 	if err != nil {
 		return false, err
 	}

@@ -1,0 +1,66 @@
+name: Delta backend
+
+# Tests the storage backends (docs/filestore-failure-modes.md): the conformance
+# suites against every implementation, including the Firestore emulator (F14),
+# and a delta-rs read of a table GoAlert wrote (F35).
+on:
+  workflow_dispatch:
+
+jobs:
+  conformance:
+    name: Conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Start the emulator
+        run: |
+          docker run -d --name firestore -p 8085:8085 \
+            gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-emulators \
+            gcloud emulators firestore start --host-port=0.0.0.0:8085 --project=goalert-test
+          for i in $(seq 1 60); do curl -sf http://localhost:8085/ > /dev/null && break; sleep 1; done
+      - name: Test
+        env:
+          FIRESTORE_EMULATOR_HOST: localhost:8085
+          GOALERT_TEST_FIRESTORE_PROJECT: goalert-test
+        run: go test -race -count=1 -v ./objstore/... ./deltalog/... ./deltatable/... ./tablelog/... ./storagebackend/...
+      - name: Leave out each driver
+        # Every driver is optional, and so is its SDK (F48).
+        run: |
+          go vet -tags goalert_no_firestore ./storagebackend/...
+          go build -tags goalert_no_firestore ./storagebackend/all
+          if go list -tags goalert_no_firestore -deps ./storagebackend/all | grep -E 'cloud\.google\.com/go/(storage|firestore)|azure-sdk-for-go|aws-sdk-go|iceberg-go|google\.golang\.org/api/bigquery'; then
+            echo "a build without drivers still links an SDK"; exit 1
+          fi
+
+  interop:
+    name: delta-rs interop
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install delta-rs
+        # Every package is pinned, dependencies included (--no-deps), and
+        # pip check fails if one is missing.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/delta-rs"
+          "$RUNNER_TEMP/delta-rs/bin/pip" install --no-deps --only-binary=:all: \
+            deltalake==1.6.6 pyarrow==25.0.1 arro3-core==0.8.3 deprecated==1.3.1 wrapt==1.17.3
+          "$RUNNER_TEMP/delta-rs/bin/pip" check
+      - name: Write tables with GoAlert
+        # One written with deltatable directly, one by the store (DeltaDB).
+        run: |
+          mkdir -p "$RUNNER_TEMP/interop"
+          GOALERT_DELTA_INTEROP_DIR="$RUNNER_TEMP/interop" \
+            go test -count=1 -v -run '^TestWrite(Interop|DeltaInterop)Table$' ./deltatable/ ./filestore/
+      - name: Read them with delta-rs
+        run: |
+          for d in deltatable filestore; do
+            "$RUNNER_TEMP/delta-rs/bin/python" -I deltatable/testdata/check_interop.py "$RUNNER_TEMP/interop/$d"
+          done

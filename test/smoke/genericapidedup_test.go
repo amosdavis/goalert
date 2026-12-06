@@ -53,15 +53,15 @@ func TestGenericAPIDedup(t *testing.T) {
 		({{uuid "i1"}}, 'generic', 'my key', {{uuid "s1"}}),
 		({{uuid "i2"}}, 'generic', 'my key', {{uuid "s2"}});
 
-	insert into alerts (source, service_id, description)
+	insert into alerts (source, service_id, summary, dedup_key)
 	values
-		('generic', {{uuid "s1"}}, 'pre-existing');
+		('generic', {{uuid "s1"}}, 'pre-existing', {{autoDedupKey "pre-existing"}});
 `
 	h := harness.NewHarness(t, sql, "add-generic-integration-key")
 	defer h.Close()
 
 	fire := func(key, summary, dedup string) {
-		u := h.URL() + "/v1/api/alerts?key=" + key
+		u := h.URL() + "/api/v2/generic/incoming?token=" + key
 		v := make(url.Values)
 		v.Set("summary", summary)
 		if dedup != "" {
