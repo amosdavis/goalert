@@ -177,7 +177,7 @@ func TestNoSecrets(t *testing.T) {
 	ctx := permission.SystemContext(context.Background(), "test")
 	db, tables, err := deltastores.Open(ctx, in.Backend("tool"), filestore.DeltaOptions{PollInterval: -1})
 	require.NoError(t, err)
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	before := db.View().Index()
 	s, err := deltastores.New(ctx, db, tables, deltastores.Options{Logger: log.NewLogger(), Registry: nfydest.NewRegistry(), NoSecrets: true})
 	require.NoError(t, err)

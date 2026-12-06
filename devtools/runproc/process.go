@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/creack/pty/v2"
@@ -158,11 +157,7 @@ func (p *Process) run() error {
 	ptty, tty, err := pty.Open()
 	if err == nil {
 		p.pty = ptty
-		p.cmd.SysProcAttr = &syscall.SysProcAttr{
-			Setctty: true,
-			Setsid:  true,
-			Ctty:    3,
-		}
+		p.cmd.SysProcAttr = ptySysProcAttr()
 		p.cmd.ExtraFiles = []*os.File{tty}
 		p.cmd.Stdout = tty
 		p.cmd.Stderr = tty

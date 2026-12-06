@@ -188,8 +188,11 @@ test: $(NODE_DEPS) jest ## Run all unit tests
 	mkdir -p $(PWD)/test/coverage/unit
 	go test -coverpkg=./... -short ./... -args -test.gocoverdir=$(PWD)/test/coverage/unit
 
-check: check-go check-js ## Run all lint checks
+check: check-go check-js check-layers ## Run all lint checks
 	./devtools/ci/tasks/scripts/codecheck.sh
+
+check-layers: ## Check the Go and React layer tables against the code
+	go test ./docs/architecture/
 
 check-js: generate $(NODE_DEPS)
 	npm run fmt

@@ -21,7 +21,7 @@ func TestUntypedRows(t *testing.T) {
 	require.NoError(t, CreateDelta(ctx, store, s, DeltaOptions{}))
 	db, err := OpenDelta(ctx, store, s, DeltaOptions{PollInterval: -1})
 	require.NoError(t, err)
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 
 	_, ok := db.Schema().Rows("nothing")
 	assert.False(t, ok)

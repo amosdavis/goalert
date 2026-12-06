@@ -963,8 +963,6 @@ func (d *deltaAlerts) serviceAlertCounts(ctx context.Context, serviceIDs []uuid.
 	return rows, err
 }
 
-func compareUUID(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) }
-
 // pendingMessageDests is AllPendingMsgDests.
 func (d *deltaAlerts) pendingMessageDests(ctx context.Context, p gadb.AllPendingMsgDestsParams) ([]gadb.AllPendingMsgDestsRow, error) {
 	if d.PendingMessages == nil || d.UserName == nil || d.ChannelName == nil || d.ChannelDest == nil || d.ContactMethodDest == nil {

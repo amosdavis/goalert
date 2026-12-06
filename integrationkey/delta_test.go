@@ -28,12 +28,6 @@ type parent struct {
 	ID string `parquet:"id"`
 }
 
-// channel stands in for notification_channels.
-type channel struct {
-	ID   string `parquet:"id"`
-	Dest string `parquet:"dest"`
-}
-
 type env struct {
 	store  objstore.Store
 	schema *filestore.Schema
@@ -118,14 +112,13 @@ type constraintError interface {
 	Hint() string
 }
 
-// requireConstraint returns err as the broken constraint it must be.
-func requireConstraint(t *testing.T, err error, code, constraint string) constraintError {
+// requireConstraint asserts that err is the broken constraint it must be.
+func requireConstraint(t *testing.T, err error, code, constraint string) {
 	t.Helper()
 	var dbErr constraintError
 	require.ErrorAs(t, err, &dbErr)
 	assert.Equal(t, code, dbErr.SQLState())
 	assert.Equal(t, constraint, dbErr.ConstraintName())
-	return dbErr
 }
 
 // oneFailed returns the error of the one of two that failed.
@@ -270,7 +263,9 @@ func TestDeltaKeysLimit(t *testing.T) {
 	p.create(t, svc, "one", TypeGeneric)
 	p.create(t, svc, "two", TypeGeneric)
 	_, err := p.Create(ctx, nil, &IntegrationKey{Name: "three", Type: TypeGeneric, ServiceID: svc})
-	cerr := requireConstraint(t, err, "23514", "integration_keys_per_service_limit")
+	requireConstraint(t, err, "23514", "integration_keys_per_service_limit")
+	var cerr constraintError
+	require.ErrorAs(t, err, &cerr)
 	assert.Equal(t, "max=2", cerr.Hint())
 	assert.EqualError(t, errutil.MapDBError(err), "too many integration keys on this service")
 	assert.Equal(t, 2, e.tables.Keys.Len(p.db.DB.View()), "nothing was added")

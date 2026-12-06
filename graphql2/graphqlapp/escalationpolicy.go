@@ -87,15 +87,6 @@ func (a *App) resolveDests(ctx context.Context, dests ...gadb.DestV1) context.Co
 	return a.NCStore.ResolveDests(ctx, list...)
 }
 
-func contains(ids []string, id string) bool {
-	for _, x := range ids {
-		if x == id {
-			return true
-		}
-	}
-	return false
-}
-
 func (m *Mutation) CreateEscalationPolicyStep(ctx context.Context, input graphql2.CreateEscalationPolicyStepInput) (step *escalation.Step, err error) {
 	if input.Actions != nil {
 		// validate delay so we return a new coded error (when using actions)

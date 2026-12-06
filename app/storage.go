@@ -125,15 +125,15 @@ func OpenStorage(ctx context.Context, cfg Config) (*Storage, error) {
 // CreateStorage creates the storage that cfg names, for a new GoAlert. Nothing
 // else does, so that a pod pointed at the wrong place does not start a second one
 // (F27).
-func CreateStorage(ctx context.Context, cfg Config) error {
+func CreateStorage(ctx context.Context, cfg Config) (err error) {
 	name := podName(cfg.PodName)
 	b, err := cfg.openBackend(ctx, name)
 	if err != nil {
 		return err
 	}
-	defer b.Close()
-	if err := cfg.checkStorage(ctx, b); err != nil {
-		return err
+	defer func() { err = firstErr(err, b.Close()) }()
+	if cerr := cfg.checkStorage(ctx, b); cerr != nil {
+		return cerr
 	}
 	return errors.Wrap(deltastores.Create(ctx, b, cfg.storageOptions(name)), "create storage")
 }

@@ -37,22 +37,28 @@ Be sure to run `make check` and `make test` before opening a PR to catch common 
 
 ### UI Change Guidelines
 
-- Complex logic should be broken out with corresponding unit tests (we use [Jest](https://jestjs.io/docs/en/using-matchers)) into the same directory. For example: [util.js](./web/src/app/rotations/util.js) and [util.test.js](./web/src/app/rotations/util.test.js).
-- New functionality should have an integration test (we use [Cypress](https://docs.cypress.io/guides/getting-started/writing-your-first-test.html#Write-a-simple-test) for these) testing the happy-path at a minimum. Examples [here](./web/src/cypress/integration/sidebar.ts), and [more information here](./web/src/cypress/README.md).
-- React components should follow React idioms, using common prop names, and having prop-types defined.
+- Complex logic should be broken out with corresponding unit tests (we use [Jest](https://jestjs.io/docs/en/using-matchers)) into the same directory. For example: [util.tsx](./web/src/app/rotations/util.tsx) and [util.test.ts](./web/src/app/rotations/util.test.ts).
+- New functionality should have an integration test (we use [Cypress](https://docs.cypress.io/guides/getting-started/writing-your-first-test.html#Write-a-simple-test) for these) testing the happy-path at a minimum. Examples [here](./web/src/cypress/e2e/sidebar.cy.ts), and [more information here](./web/src/cypress/README.md).
+- React components should follow React idioms and use common prop names. They are typed with TypeScript (`react/prop-types` is off in [eslint.config.mjs](./eslint.config.mjs)), so declare props with a `type`/`interface` rather than prop-types. See [ADR-000001](./docs/adrs/000001-migrate-to-typescript.md).
 
 ### Backend Change Guidelines
 
-- Use unit tests as a tool to validate complex logic. For [example](./schedule/rule/weekdayfilter_test.go).
+- Use unit tests as a tool to validate complex logic. For [example](./util/timeutil/weekdayfilter_test.go).
 - New functionality should have a behavioral smoke test at a minimum. For [example](./test/smoke/simplenotification_test.go). Documentation on our smoke test framework can be found [here](./test/smoke/README.md).
 - Go code should [follow best practices](https://golang.org/doc/effective_go.html), exported functions/methods should be commented, etc..
+- A new Go package has to declare the layer it belongs to, and an import that points outward from that layer has to be a recorded deviation. Both are checked by `go test ./docs/architecture/`. See [dependency-rules.md](./docs/architecture/dependency-rules.md).
 
 ## Testing
 
-GoAlert utilizes 3 main types of testing as tools for different purposes:
+GoAlert utilizes several types of testing as tools for different purposes:
 
 - Unit tests are used for complicated logic and exhaustive edge-case testing and benchmarking. They live with the code being tested:
-  - For backend code, a `_test.go` version of a file will contain relevant unit tests. More info [here](https://pkg.go.dev/testing)
+  - For backend code, a `_test.go` version of a file will contain relevant unit tests. More info [here](https://pkg.go.dev/testing).
   - For UI code, a `.test.ts` version of a file will contain relevant unit tests. More info [here](https://jestjs.io/docs/getting-started).
 - Smoke tests (in `test/smoke`) are used to ensure main functionality and things like behavioral compatibility with future versions & storage format changes. These focus on hard guarantees like deliverability and preserving intent as the application and datastore evolves and changes over time.
-- Integration tests (currently under `web/src/cypress/integration`) are primarily used to validate happy-path flows work end-to-end, and any important/common error scenarios. They are focused on UX and high-level functionality.
+- Layer/traceability checks (`docs/architecture`) are not behavioral: they fail when a package's imports cross its declared layer boundary without a recorded deviation, or when a declared deviation stops being used. Run with `make check-layers`.
+- Integration tests validate happy-path flows end-to-end, plus any important/common error scenarios; they are focused on UX and high-level functionality. There are two suites:
+  - [Playwright](./playwright.config.ts) specs under `test/integration` (`*.spec.ts`).
+  - [Cypress](./web/src/cypress/README.md) specs under `web/src/cypress/e2e` (`*.cy.ts`).
+
+  Note that only `.github/workflows/test.yml` runs on pull requests, and its Playwright/Cypress steps are gated on `dispatch`; a PR gets neither suite until they are un-gated. `make test-integration` runs both locally.

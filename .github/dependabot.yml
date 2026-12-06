@@ -1,91 +1,16 @@
 # configuration options available at https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 
-# This configuration implements every package-ecosystem entry with the following logic:
+# One entry per package ecosystem this repository actually has a manifest for.
+# An entry whose manifest is absent is silently skipped by dependabot, so the
+# extra ones only add noise; add an ecosystem back when one is adopted.
+#
+# Shared schedule/allow logic:
 # - run Sunday's at midnight at a timeframe that allows TII team members to benefit from dependabot runs
 # - only manage direct dependencies, as opposed to transient dependencies which are harder to maintain at scale
 
 version: 2
 updates:
-  - package-ecosystem: 'bundler'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
-  - package-ecosystem: 'cargo'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
-  - package-ecosystem: 'composer'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
-  - package-ecosystem: 'docker'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
-  - package-ecosystem: 'mix'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
-  - package-ecosystem: 'elm'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
-  - package-ecosystem: 'gitsubmodule'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
-  - package-ecosystem: 'github-actions'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
+  # go.mod / go.sum
   - package-ecosystem: 'gomod'
     directory: '/'
     schedule:
@@ -99,26 +24,7 @@ updates:
       go-deps:
         patterns: ['*']
 
-  - package-ecosystem: 'gradle'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
-  - package-ecosystem: 'maven'
-    directory: '/'
-    schedule:
-      interval: 'weekly'
-      day: 'sunday'
-      time: '00:00'
-      timezone: 'Asia/Kolkata'
-    allow:
-      - dependency-type: 'direct'
-
+  # package.json / package-lock.json
   - package-ecosystem: 'npm'
     directory: '/'
     schedule:
@@ -135,7 +41,8 @@ updates:
           - 'patch'
           - 'minor'
 
-  - package-ecosystem: 'nuget'
+  # .github/workflows/*.yml
+  - package-ecosystem: 'github-actions'
     directory: '/'
     schedule:
       interval: 'weekly'
@@ -145,8 +52,10 @@ updates:
     allow:
       - dependency-type: 'direct'
 
-  - package-ecosystem: 'pip'
-    directory: '/'
+  # devtools/ci/dockerfiles/*/Dockerfile: the CI build environment and the
+  # runtime image. Both pin their base image, so both need updates.
+  - package-ecosystem: 'docker'
+    directory: 'devtools/ci/dockerfiles/build-env'
     schedule:
       interval: 'weekly'
       day: 'sunday'
@@ -155,8 +64,8 @@ updates:
     allow:
       - dependency-type: 'direct'
 
-  - package-ecosystem: 'terraform'
-    directory: '/'
+  - package-ecosystem: 'docker'
+    directory: 'devtools/ci/dockerfiles/goalert'
     schedule:
       interval: 'weekly'
       day: 'sunday'

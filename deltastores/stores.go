@@ -343,11 +343,6 @@ func (t *Tables) schedulesOfUser(r filestore.Reader, userID string) []string {
 	return t.Rule.ScheduleIDsByTarget(r, targets...)
 }
 
-func (t *Tables) scheduleName(r filestore.Reader, id string) (string, bool) {
-	row, ok := t.Schedule.Schedules.Get(r, id)
-	return row.Name, ok
-}
-
 func (t *Tables) onCallStep(r filestore.Reader, stepID string) (user.OnCallStep, bool) {
 	st, ok := t.Escalation.Step(r, stepID)
 	return user.OnCallStep{PolicyID: st.PolicyID, PolicyName: st.PolicyName, StepNumber: st.StepNumber}, ok

@@ -74,7 +74,7 @@ export default function LocalDev(): React.JSX.Element {
         />
 
         <DevTool
-          name='GraqphiQL'
+          name='GraphQL'
           desc='UI for interacting with the GraphQL API.'
           url='/api/graphql/explore'
         />
