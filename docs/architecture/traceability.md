@@ -22,7 +22,7 @@ reachable from the second.
 | C7 failure modes written down | V3 | `filestore-failure-modes.md` | cited as `F<n>` in code comments | review; nothing mechanical |
 | C8 a notification arrives once | V2, V3, V5 | F2, F8; `complex-features.md` | `engine`, `notification`, `notificationchannel`, `eventhub` | `go test ./engine/... ./notification/...` |
 | C9 a new backend needs no engine change | V2 | `storage-backends.md` § "Adding a backend" | `objstore.Store`, `chunkstore.RecordStore`, `tablelog.Log` | `backendtest`, `objstoretest`, `chunkstoretest`, `tablelogtest` |
-| C10 find the package a change belongs in | V1 | `dependency-rules.md` | all 45 top-level packages | `go test ./docs/architecture/` |
+| C10 find the package a change belongs in | V1 | `dependency-rules.md`, `react-dependency-rules.md` | all 45 top-level Go packages, and the 37 top-level entries under `web/src/app` | `go test ./docs/architecture/` |
 | C11 scoped verification | V5 | `copilot-instructions.md` | the `Makefile` targets | `make help` |
 
 ## View → what it changes
@@ -32,20 +32,24 @@ The reverse direction, for a reviewer deciding what a pull request is missing.
 | Change | Also change |
 | --- | --- |
 | Add a top-level Go package | The layer table in `dependency-rules.md` **and** `layers_test.go`, in the same commit |
+| Add a top-level entry under `web/src/app` | The layer table in `react-dependency-rules.md` **and** `reactlayers_test.go`, in the same commit |
 | Add an import that points outward | A row in the Deviations table, with a disposition — or fix the import |
 | Rename or delete a package | The layer table in both files; the test fails on a stale entry |
-| Resolve a deviation (D1–D4) | The Deviations table **and** its entry in `layers_test.go`; a leftover entry fails too |
+| Resolve a deviation (D1–D4, RD1–RD2) | The Deviations table **and** its entry in the matching test; a leftover entry fails too |
 | Add a failure mode to `filestore-failure-modes.md` | Cite it from the code it governs; add a row here if it answers a new concern |
 | Make a decision worth re-reading | A new `../adrs/0000NN-*.md`, plus a row in [../adrs/README.md](../adrs/README.md) |
 | Add a viewpoint, or close a gap (G1–G4) | `viewpoints.md`, and a column here |
 
 ## Coverage rule
 
-Every concern C1–C11 appears in exactly one row of the first table, and every
-top-level package appears in exactly one layer of `dependency-rules.md`. When a
-concern is added to `stakeholders.md`, add the row here in the same change set.
-Nothing checks this — `layers_test.go` checks packages, not prose — so it is a
-manual review checkpoint, and the gap is recorded as such rather than hidden.
+Every concern C1–C11 appears in exactly one row of the first table, every
+top-level Go package appears in exactly one layer of `dependency-rules.md`, and
+every top-level entry under `web/src/app` appears in exactly one layer of
+`react-dependency-rules.md`. When a concern is added to `stakeholders.md`, add
+the row here in the same change set. `layers_test.go` and
+`reactlayers_test.go` check the package tables; nothing checks the prose, so
+this stays a manual review checkpoint, and the gap is recorded as such rather
+than hidden.
 
 C3 is the one row with no declared view. It is the oldest hole in the
 description: `permission` decides authorization from a context value, which

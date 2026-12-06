@@ -25,6 +25,11 @@ An import points inward or sideways, never outward. The table is declared in
 [dependency-rules.md](dependency-rules.md) and checked by
 [`layers_test.go`](layers_test.go).
 
+The React tree is governed the same way, with its own three-layer rule
+(`core` / `feature` / `outer`): declared in
+[react-dependency-rules.md](react-dependency-rules.md) and checked by
+[`reactlayers_test.go`](reactlayers_test.go).
+
 ## Reading order
 
 | If you want to know | Read | Answers |
@@ -33,6 +38,7 @@ An import points inward or sideways, never outward. The table is declared in
 | Which lens covers which worry | [viewpoints.md](viewpoints.md) | viewpoints V0–V5 |
 | Which worry is answered where, in code | [traceability.md](traceability.md) | concern → view → package |
 | What an import may point at | [dependency-rules.md](dependency-rules.md) | layers L0–L4, deviations |
+| What a React file may import | [react-dependency-rules.md](react-dependency-rules.md) | core / feature / outer, deviations |
 | Why a decision was made | [../adrs/](../adrs/README.md) | ADR-000001…000005 |
 
 [traceability.md](traceability.md) is the entry point if you only read one file.
@@ -51,9 +57,10 @@ form. Concretely:
 - **Evaluation** — findings are recorded as deviations rather than silently
   accepted: [dependency-rules.md](dependency-rules.md) lists every import that
   breaks a layer rule, with a disposition for each. This is 42020 9.4.
-- **Enablement** — the layer table is machine-checked by
-  [`layers_test.go`](layers_test.go), so a drift is a failing test rather than
-  a review comment. This is 42020 11.4.3 (manage the process enablers).
+- **Enablement** — the layer tables are machine-checked by
+  [`layers_test.go`](layers_test.go) and [`reactlayers_test.go`](reactlayers_test.go),
+  so a drift is a failing test rather than a review comment. This is 42020
+  11.4.3 (manage the process enablers).
 - **Governance** — *not* claimed. There is no architecture board; decisions are
   recorded in [../adrs/](../adrs/README.md) and reviewed in the pull request
   that makes them.

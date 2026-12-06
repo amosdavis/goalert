@@ -26,10 +26,10 @@ concern, this is the view that has to change with it.**
 | --- | --- |
 | **Concerns** | C10, C9, C2 |
 | **Purpose** | Say which package may import which, so a new package has an obvious home and a reviewer has an obvious test |
-| **Scope** | Go packages in this module. Not the TypeScript tree, which has its own boundaries under `web/src/app` |
+| **Scope** | Go packages in this module, and the React tree under `web/src/app`. Two tables, one rule: an import may point inward or sideways, never outward |
 | **Model kind** | Typed layer model: an ordered set of layers, package membership, and an allow-list of deviations |
-| **Rationale** | The repository has 45 top-level Go packages and no declared rule, so placement is a matter of taste — the situation 42020 E.2.1 calls *architecture as constraint*: close off the part of the design space that produces undesirable emergent properties. Layered architecture (E.4.3.6) is chosen over a strict adjacent-layer rule because 21 domain packages legitimately call each other; the rule is "inward or sideways, never outward". |
-| **View** | [dependency-rules.md](dependency-rules.md), enforced by [`layers_test.go`](layers_test.go) |
+| **Rationale** | The repository has 45 top-level Go packages and no declared rule, so placement is a matter of taste — the situation 42020 E.2.1 calls *architecture as constraint*: close off the part of the design space that produces undesirable emergent properties. Layered architecture (E.4.3.6) is chosen over a strict adjacent-layer rule because 21 domain packages legitimately call each other; the rule is "inward or sideways, never outward". The React tree needs the same treatment for the same reason, and one constraint buys the most there: the cross-cutting kit may not know about a feature. |
+| **View** | [dependency-rules.md](dependency-rules.md), enforced by [`layers_test.go`](layers_test.go); [react-dependency-rules.md](react-dependency-rules.md), enforced by [`reactlayers_test.go`](reactlayers_test.go) |
 
 ## V2 — Data and storage
 
@@ -82,6 +82,6 @@ Stated per 42020 9.4.8, so they are findings and not omissions.
 | | Gap | Effect |
 | --- | --- | --- |
 | G1 | No viewpoint for **security and identity** | C3 is answered only by `permission` and `keyring`; nothing declares the rule "authorization is decided in `permission` and nowhere else". Candidate for V6 if a change forces it. |
-| G2 | No viewpoint for **observability** | Metrics and logs exist (`engine/metrics.go`, `logging/`) with no declared view. |
-| G3 | V1 covers Go only | The React tree under `web/src/app` has no declared module rule, so C10 is half answered. |
-| G4 | `layers_test.go` reads non-test files only | A test file may import any layer. Deliberate: tests sit at the outer edge. It means drift can hide in `_test.go`. |
+| G2 | No viewpoint for **observability** | Metrics exist (`app/metrics.go`, `engine/metrics.go`, `alert/metrics.go`, `notification/metrics.go`, all `prometheus/client_golang` under one `goalert_*` namespace) and logging exists in two stacks (`util/log` over logrus, 58 files; `log/slog`, 15 files) — neither has a declared view. |
+| G3 | ~~V1 covers Go only~~ **closed** | The React tree now has a declared module rule, [react-dependency-rules.md](react-dependency-rules.md), checked by [`reactlayers_test.go`](reactlayers_test.go). C10 is answered for both trees. The number is kept, not reused, because the ADR index and `traceability.md` cite gap ids. |
+| G4 | The layer tests read non-test files only | A Go `_test.go` file may import any layer, and a React `.stories.tsx`/`.test.tsx` may import anything. Deliberate: tests sit at the outer edge. It means drift can hide in a test or a story. |

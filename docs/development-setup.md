@@ -2,16 +2,23 @@
 
 This guide assumes you have the following commands installed and available in your environment:
 
-- `docker`
 - `go` (>= 1.21)
 - `node` (>= 18)
 - `make`
 
-**Note**: While GoAlert requires Go 1.23 for development, starting from Go 1.21, Go will automatically download and use the correct toolchain version specified in the project (`go 1.23` in `go.mod`). Therefore, Go 1.21 is the minimum version you need to have installed, but the latest version is recommended.
+**Note**: GoAlert's `go.mod` requires `go 1.26.0`. From Go 1.21 onwards, Go
+downloads and uses the toolchain version named in `go.mod` automatically, so
+Go 1.21 is the minimum you need installed — but the latest is recommended. CI
+pins the toolchain with `go-version-file: go.mod`, so the version that matters
+is the one in `go.mod`, not the one in this document.
+
+`docker` is **not** needed for `make start`, `make check`, `make test`, or the
+browser and smoke suites. It is only used by `make build-env-test-all` (the
+containerized full-test run) and by the `container-*` release targets.
 
 ## Quick Start
 
-To start the development environment, ensure that Docker is running and execute:
+To start the development environment, execute:
 
 ```bash
 make start
@@ -24,17 +31,11 @@ Once the server is up, you can access the GoAlert UI at [http://localhost:3030](
 
 > **Security Note**: The default credentials are intended for development purposes only. If your development environment is accessible over a network, it's recommended to change the password to prevent unauthorized access.
 
-In development mode, you'll see a `Dev` item in the navigation bar. This allows you to configure and access local development tools and email messages.
+In development mode, you'll see a `Dev` item in the navigation bar. It links to the local Prometheus UI and GraphQL explorer, serves pprof, and offers one-click config for pointing the server at the local OIDC test server.
 
 ## VSCode Configuration
 
-If you are using Visual Studio Code (VSCode), you can run:
-
-```bash
-make vscode
-```
-
-This command installs the Yarn SDK for VSCode, ensuring compatibility with the Yarn Plug'n'Play (PnP) setup used by GoAlert. By default, VSCode extensions expect dependencies to be in `node_modules`, but Yarn PnP uses a different mechanism for dependency resolution. Running `make vscode` resolves this by configuring VSCode to work with Yarn PnP.
+Nothing to do. `make vscode` used to install the Yarn SDK for VSCode so that the editor would resolve Yarn Plug'n'Play dependencies; GoAlert now resolves JS dependencies from `node_modules` via npm, so the target only prints that it is no longer necessary.
 
 ## External Traffic
 
@@ -160,18 +161,23 @@ Some environment variables can affect the behavior of the development environmen
 
 Ensure that your system meets the following requirements:
 
-- **Operating System**: macOS, Linux, or Windows (with WSL2)
-- **Docker**: Install from [Docker's official website](https://www.docker.com/get-started)
+- **Operating System**: macOS, Linux, or Windows. The Go code builds natively on
+  Windows, so WSL2 is optional; what Windows needs is `make` plus a POSIX shell
+  for the Makefile recipes.
 - **Go**: Download from [Go's official website](https://golang.org/dl/)
 - **Node.js**: Install from [Node.js official website](https://nodejs.org/en/download/)
-- **Make**: Typically pre-installed on macOS and Linux. For Windows, consider using [GNU Make for Windows](http://gnuwin32.sourceforge.net/packages/make.htm) or WSL2.
+- **Make**: Typically pre-installed on macOS and Linux. For Windows, Git for
+  Windows supplies both `make` and `sh`; [GNU Make for Windows](http://gnuwin32.sourceforge.net/packages/make.htm)
+  or WSL2 also work.
+- **Docker** (optional): Install from [Docker's official website](https://www.docker.com/get-started)
+  only if you intend to run `make build-env-test-all` or build the containers.
 
 ### Troubleshooting
 
 #### Common Issues
 
-- **Docker Not Running**: Ensure that Docker Desktop or the Docker daemon is running before executing `make start`.
 - **Port Conflicts**: If you receive errors about ports already in use, ensure that no other services are running on the required ports (e.g., 3030 for the GoAlert server).
+- **`make` Recipes Fail on Windows**: The Makefile uses POSIX shell builtins (`test`, `mkdir -p`, `rm -rf`). Run `make` from a shell that provides them, such as Git Bash, rather than `cmd.exe`.
 
 #### Getting Help
 

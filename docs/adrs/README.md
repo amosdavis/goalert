@@ -17,6 +17,7 @@ Add a row when you add a file. Do not renumber: the number is the reference.
 | [000003](000003-integrate-playwright-testing.md) | Migrate from Cypress to Playwright | accepted | 2024 | `web/src/cypress`, `playwright.config.ts` |
 | [000004](000004-adopt-urql-for-graphql-over-apollo.md) | Use URQL rather than Apollo for GraphQL | accepted | 2023 | `web/src/app` |
 | [000005](000005-api-key-architecture.md) | API key architecture for system integrations | accepted | 2023-07-20 | `apikey`, `integrationkey`, `keyring`, `permission` |
+| [000006](000006-store-delta-table-in-object-storage.md) | Store the Delta table in an object store, and remove PostgreSQL | accepted | 2026-11-27 | `filestore`, `txn`, `objstore`, `gadb`, `deltalog`, `deltatable` |
 
 ## Status
 
@@ -25,7 +26,7 @@ Follow the template: `draft`, `proposed`, `accepted`, `deprecated`,
 matter, but *the status line must be present* — an ADR with no status cannot be
 told from an accepted one, which is the whole reason to keep them.
 
-Write the status in lowercase to match the template and three of the five
+Write the status in lowercase to match the template and four of the six
 existing records.
 
 ## Writing one
@@ -40,16 +41,30 @@ existing records.
    [../architecture/traceability.md](../architecture/traceability.md).
 
 Superseding is a new file, not an edit: mark the old one
-`superseded by [000006](000006-….md)` and leave its reasoning readable.
+`superseded by [000007](000007-….md)` and leave its reasoning readable.
 
 ## What belongs here, and what does not
 
 An ADR is for a decision a later contributor would otherwise re-litigate.
 Cross-cutting choices that shape every view — layering, the storage model, the
-phased feature process — belong in [../architecture/](README.md) instead, and
-are cited from here rather than duplicated.
+phased feature process — belong in [../architecture/](../architecture/README.md)
+instead, and are cited from here rather than duplicated.
 
-Two candidates are worth writing when someone next touches them: the move off
-Postgres to the Delta table (which left no record, though
-`3d694b541` and `75eb82003` did the work), and the choice of Delta over a
-hand-rolled store, which `../filestore-plan.md` argues but no ADR states.
+One candidate remains — write it when someone next touches it:
+
+- **Firestore as an object store, and when it is the right choice.**
+  `../storage-backends.md` is an options table with no recorded decision, yet
+  `--storage-objects` accepts `firestore://` and the conformance suite runs
+  against it. A reader cannot tell whether Firestore is supported, preferred, or
+  tolerated. Its neighbours are now recorded in ADR-000006; write it as
+  ADR-000007.
+
+The other two candidates were written when the record was opened:
+
+- **The Delta table in an object store, and the removal of Postgres** — now
+  [000006](000006-store-delta-table-in-object-storage.md). The plan argued the
+  design; the decision is now recorded, and the ADR says what Postgres gave up
+  and which phases were still open when the move happened.
+- **Delta over a hand-rolled store** — the argument survives as the middle
+  option in ADR-000006, since the record absorbed the hand-rolled candidate
+  rather than adding a separate document.
